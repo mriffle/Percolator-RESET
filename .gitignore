@@ -1,0 +1,13 @@
+# virtual environments
+.venv/
+venv/
+
+# python build artefacts
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+
+# percolator RESET output
+*.log.txt

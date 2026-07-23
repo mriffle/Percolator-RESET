@@ -22,10 +22,13 @@ setuptools.setup(
         "License :: OSI Approved :: MIT License",
         "Operating System :: OS Independent",
     ),
-    python_requires='>=3.9, <=3.11',
+    python_requires='>=3.9, <3.13',
     install_requires=[
         'pandas',
         'numpy<=1.26.4,>= 1.25.2',
         'scikit-learn>=1.4'
     ],
+    extras_require={
+        'xgboost': ['xgboost>=2.0'],
+    },
 )

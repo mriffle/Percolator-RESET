@@ -17,6 +17,7 @@ import logging
 from datetime import datetime
 from percolator_RESET import utility_functions as uf
 from percolator_RESET import percolator_functions as pf
+from percolator_RESET import models
 from . import _version
 __version__ = _version.get_versions()['version']
 
@@ -89,6 +90,9 @@ USAGE = """USAGE: python3 -m percolator_RESET [options] <search files> <target-d
     --score <str> A comma-separated list of calibrated scores that need averaging for the two-decoy database version of RESET (the same target PSM may have different scores depending on the decoy database used). Default = ''.
     --dynamic_competition <T/F> A boolean determining whether dynamic competition is first required. If not, it is assumed that the competition has been completed externally. If False, only a single search file in pin format is required. Default = T.
     --mult <int> The number of decoy databases used (this is usually inferred from the number of search files given but can be overidden if a single search file is provided but mult = 2 is required). Default = None.
+    --model <svm/xgboost> The classifier used for rescoring. 'svm' trains a linear SVM, selecting class weights by cross-validation. 'xgboost' trains a gradient-boosted tree ensemble, selecting hyperparameters by randomized search on the first iteration and holding them fixed thereafter. Requires the xgboost package: pip install 'Percolator RESET[xgboost]'. Default = 'svm'.
+    --search_iter <int> The number of hyperparameter candidates sampled by the randomized search. Only used when --model xgboost. Default = 20.
+    --n_jobs <int> The number of threads used by the xgboost booster. Only used when --model xgboost. Default = -1 (all cores).
 """
 
 
@@ -120,6 +124,9 @@ def main():
     mult = None
     reverse= False
     stem_mod = False
+    model_type = models.SVM
+    search_iter = 20
+    n_jobs = -1
     command_line = ' '.join(sys.argv)
 
     # Parse the command line.
@@ -230,6 +237,19 @@ def main():
             sys.argv = sys.argv[1:]
         elif (next_arg == '--mult'):
             mult = int(sys.argv[0])
+            sys.argv = sys.argv[1:]
+        elif (next_arg == "--model"):
+            model_type = str(sys.argv[0]).lower()
+            if model_type not in models.MODEL_TYPES:
+                sys.stderr.write("Invalid argument for --model. Choose one of: %s. \n" %
+                                 (', '.join(models.MODEL_TYPES)))
+                sys.exit(1)
+            sys.argv = sys.argv[1:]
+        elif (next_arg == "--search_iter"):
+            search_iter = int(sys.argv[0])
+            sys.argv = sys.argv[1:]
+        elif (next_arg == "--n_jobs"):
+            n_jobs = int(sys.argv[0])
             sys.argv = sys.argv[1:]
         elif (next_arg == '--stem_mod'):
             if str(sys.argv[0]) in ['t', 'T', 'true', 'True']:
@@ -378,18 +398,17 @@ def main():
 
     #do SVM
     df_new, train_all_new, model, columns_trained = pf.do_svm(df_all_scale.copy(), train_all.copy(), df_all.copy(), folds=folds,
-            p=p_init, total_iter=total_iter, alpha=FDR_threshold, train_alpha=train_FDR_threshold, remove = remove, mult=mult, initial_dir=initial_dir)
+            p=p_init, total_iter=total_iter, alpha=FDR_threshold, train_alpha=train_FDR_threshold, remove = remove, mult=mult, initial_dir=initial_dir,
+            model_type=model_type, search_iter=search_iter, seed=seed, n_jobs=n_jobs)
 
     df_new = df_new.loc[(df_new.q_val <= FDR_threshold) | (df_new.Label == -1)]
-    
-    coefficients = np.concatenate((model.best_estimator_.coef_[0], model.best_estimator_.intercept_))
-    coefficients = pd.Series(coefficients)
-    coefficients.index = columns_trained.append(pd.Index(['intercept']))
-    
-    logging.info('Final SVM feature coefficients:')
-    sys.stderr.write('Final SVM feature coefficients: \n')
-    logging.info(coefficients.to_string())
-    sys.stderr.write(coefficients.to_string() + "\n")
+
+    header, summary = models.describe_model(model, columns_trained, model_type)
+
+    logging.info(header)
+    sys.stderr.write(header + " \n")
+    logging.info(summary.to_string())
+    sys.stderr.write(summary.to_string() + "\n")
     logging.info('Features that are constant are dropped.')
     sys.stderr.write('Features that are constant are dropped. \n')
     

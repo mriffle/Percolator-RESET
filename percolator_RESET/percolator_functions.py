@@ -12,12 +12,11 @@ import numpy as np
 import pandas as pd
 import re
 from percolator_RESET import utility_functions as uf
+from percolator_RESET import models
 import logging
 import sys
-from sklearn import svm
+from sklearn.base import clone
 from sklearn.metrics import make_scorer
-from sklearn.model_selection import GridSearchCV
-from sklearn.model_selection import RandomizedSearchCV
 from sklearn.preprocessing import StandardScaler
 import warnings
 ################################################################################
@@ -295,7 +294,8 @@ def custom_accuracy(y, y_pred, alpha=0.01, p=0.5, mult=1, BC1=1):
 #########################################################################################################
 
 
-def train_cv(labels, df, folds=3, Cs=[0.1, 1, 10], kernel='linear', degree=2, alpha=0.01, p=0.5, mult=1):
+def train_cv(labels, df, folds=3, Cs=[0.1, 1, 10], kernel='linear', degree=2, alpha=0.01, p=0.5, mult=1,
+             model_type=models.SVM, search_iter=20, seed=None, n_jobs=-1):
     '''
     Parameters
     ----------
@@ -313,6 +313,14 @@ def train_cv(labels, df, folds=3, Cs=[0.1, 1, 10], kernel='linear', degree=2, al
         the degree used if polynomial is specified. The default is NULL.
     alpha : float, optional
         FDR threshold. The default is 0.01.
+    model_type : string, optional
+        the classifier to train, one of models.MODEL_TYPES. The default is 'svm'.
+    search_iter : integer, optional
+        number of candidates sampled when searching xgboost hyperparameters. The default is 20.
+    seed : integer, optional
+        random seed. The default is None.
+    n_jobs : integer, optional
+        threads used by the xgboost booster. The default is -1.
 
     Returns
     -------
@@ -323,55 +331,29 @@ def train_cv(labels, df, folds=3, Cs=[0.1, 1, 10], kernel='linear', degree=2, al
     if kernel not in ['linear', 'poly', 'rbf']:
         raise ValueError("kernel type not accepted.")
 
-    class_weight = [{-1: C_neg, 1: C_pos}
-                    for C_neg in Cs for C_pos in Cs if C_neg >= C_pos]
+    def _search(scorer, randomized):
+        return models.build_search(model_type, scorer, folds, Cs=Cs, kernel=kernel, degree=degree,
+                                   randomized=randomized, search_iter=search_iter, seed=seed, n_jobs=n_jobs)
 
-    if kernel == 'linear':
-        param_grid = dict(class_weight=class_weight)
-    if kernel == 'rbf':
-        gamma_range = np.logspace(-3, 5, 10)
-        param_grid = dict(gamma=gamma_range, class_weight=class_weight)
-    if kernel == 'poly':
-        gamma_range = [0.1, 1, 10]
-        coef0_range = [0.1, 1, 10]
-        degree = [degree]
-        param_grid = dict(gamma=gamma_range, degree=degree, coef0=coef0_range,
-                          class_weight=class_weight)
+    def _scorer(**kwargs):
+        return make_scorer(custom_accuracy, greater_is_better=True,
+                           response_method=("decision_function", "predict_proba"), **kwargs)
 
-    my_scorer = make_scorer(custom_accuracy, alpha=alpha, p=p, mult=mult,
-                            greater_is_better=True, response_method=("decision_function", "predict_proba"))
-
-    if kernel == 'linear':
-        grid = GridSearchCV(svm.LinearSVC(max_iter=int(1e7),dual=True), param_grid=param_grid,
-                            cv=folds, scoring=my_scorer)
-    else:
-        grid = GridSearchCV(svm.SVC(), param_grid=param_grid,
-                            cv=folds, scoring=my_scorer)
+    grid = _search(_scorer(alpha=alpha, p=p, mult=mult), randomized=False)
     grid.fit(df, labels)
+
     if max(grid.cv_results_['mean_test_score']) == 0:
-        my_scorer = make_scorer(custom_accuracy, alpha=alpha, p=p, mult=mult, BC1=0,
-                                greater_is_better=True, response_method=("decision_function", "predict_proba"))
-
-        if kernel == 'linear':
-            grid = GridSearchCV(svm.LinearSVC(max_iter=int(1e7),dual=True), param_grid=param_grid,
-                                cv=folds, scoring=my_scorer)
-        else:
-            grid = RandomizedSearchCV(svm.SVC(kernel=kernel), param_distributions=param_grid, n_iter=10,
-                                      cv=folds, scoring=my_scorer)
+        #nothing was discoverable: drop the +1 penalty on the estimated number of decoys
+        grid = _search(_scorer(alpha=alpha, p=p, mult=mult, BC1=0), randomized=True)
         grid.fit(df, labels)
-    
+
     while max(grid.cv_results_['mean_test_score']) == 0:
+        #still nothing: relax the training FDR threshold until something is discoverable.
+        #NOTE: p and mult are deliberately not forwarded here, so the scorer falls back to
+        #p=0.5, mult=1. This is pre-existing behaviour, preserved so that SVM results are
+        #unchanged; see the follow-ups noted in the branch description.
         alpha = alpha + 0.005
-        my_scorer = make_scorer(custom_accuracy, alpha=alpha, BC1=0,
-                                greater_is_better=True, response_method=("decision_function", "predict_proba"))
-
-        if kernel == 'linear':
-            grid = GridSearchCV(svm.LinearSVC(max_iter=int(1e7),dual=True), param_grid=param_grid,
-                                cv=folds, scoring=my_scorer)
-        else:
-            grid = RandomizedSearchCV(svm.SVC(kernel=kernel), param_distributions=param_grid, n_iter=10,
-                                      cv=folds, scoring=my_scorer)
-
+        grid = _search(_scorer(alpha=alpha, BC1=0), randomized=True)
         grid.fit(df, labels)
 
     return(grid)
@@ -572,9 +554,63 @@ def _initialize_training(df_all, train_all, df_orig, p, train_alpha, mult, remov
 ################################################################################################
 
 
-def do_svm(df_all, train_all, df_orig, folds=3, total_iter=5, p=0.5, alpha=0.01, train_alpha=0.01, remove=None, mult=1, initial_dir='XCorr'):
+def _fit_round(previous_model, features_iter, labels_iter, folds, train_alpha, p, mult,
+               model_type, search_iter, seed, n_jobs):
     '''
-    
+
+
+    Parameters
+    ----------
+    previous_model : The model fitted on the previous iteration, or None on the first one.
+    features_iter : Pandas dataframe
+        Features for this training round.
+    labels_iter : Pandas series
+        Labels for this training round.
+
+    Returns
+    -------
+    A (model, cross-validation power, cross-validation std) triple for one training round.
+
+    The SVM re-runs the hyperparameter search on every round, as it always has. xgboost
+    searches on the first round only and then refits the winning hyperparameters on each
+    subsequent round's training set: the search is orders of magnitude more expensive for a
+    boosted ensemble than for a linear SVM, and the composition of the training set shifts
+    only modestly between rounds.
+
+    '''
+
+    frozen = (model_type == models.XGBOOST) and (previous_model is not None)
+
+    if frozen:
+        #refit the previously selected hyperparameters on this round's training set
+        model = clone(models.unwrap_estimator(previous_model))
+        model.fit(features_iter, labels_iter)
+        return(model, None, None)
+
+    if model_type == models.SVM:
+        #to catch warnings associated with SVM training
+        warnings.filterwarnings("error")
+
+    try:
+        model = train_cv(labels_iter, features_iter, folds=folds, alpha=train_alpha, p=p,
+                         mult=mult, model_type=model_type, search_iter=search_iter,
+                         seed=seed, n_jobs=n_jobs)
+    except Exception as e:
+        sys.exit("ERROR: The following error occured during %s training: %s" %
+                 (model_type.upper(), str(e)))
+
+    if model_type == models.SVM:
+        #to reset warnings so they are not always errors
+        warnings.resetwarnings()
+
+    return(model, max(model.cv_results_['mean_test_score']), max(model.cv_results_['std_test_score']))
+################################################################################################
+
+
+def do_svm(df_all, train_all, df_orig, folds=3, total_iter=5, p=0.5, alpha=0.01, train_alpha=0.01, remove=None, mult=1, initial_dir='XCorr',
+           model_type=models.SVM, search_iter=20, seed=None, n_jobs=-1):
+    '''
+
 
     Parameters
     ----------
@@ -601,10 +637,18 @@ def do_svm(df_all, train_all, df_orig, folds=3, total_iter=5, p=0.5, alpha=0.01,
         Whether the top 1 PSM should be used for the positive set. The default is True.
     mult : Int, optional
          The number of decoy indices used. The default is 1.
+    model_type : String, optional
+        The classifier to train, one of models.MODEL_TYPES. The default is 'svm'.
+    search_iter : Int, optional
+        Number of candidates sampled when searching xgboost hyperparameters. The default is 20.
+    seed : Int, optional
+        Random seed. The default is None.
+    n_jobs : Int, optional
+        Threads used by the xgboost booster. The default is -1.
 
     Returns
     -------
-    Returns df_all, with the associated SVM scores, train_all with the associated SVM scores, and the learnt SVM model.
+    Returns df_all, with the associated SVM scores, train_all with the associated SVM scores, and the learnt model.
 
     '''
     #preprocess
@@ -616,25 +660,19 @@ def do_svm(df_all, train_all, df_orig, folds=3, total_iter=5, p=0.5, alpha=0.01,
     #get iterative training dataframes
     SVM_train_features_iter, SVM_train_labels_iter = _get_iter(SVM_train_features, SVM_train_labels, positive_set_indxs | negative_set_indxs)
     
-    logging.info("Conducting iterative SVM.")
-    sys.stderr.write("Conducting iterative SVM.\n")
+    logging.info("Conducting iterative %s." % (model_type.upper()))
+    sys.stderr.write("Conducting iterative %s.\n" % (model_type.upper()))
+
+    grid = None
 
     for iterate in range(total_iter):
         logging.info("iteration: %s." % (iterate))
         sys.stderr.write("iteration: %s.\n" % (iterate))
         #determining best direction with cross validation for parameter selection
-        
-        warnings.filterwarnings("error") #to catch warnings associated with SVM training
-        try:
-            grid = train_cv(SVM_train_labels_iter, SVM_train_features_iter,
-                            folds=folds, alpha=train_alpha, p=p, mult=mult)
-        except Exception as e: 
-            sys.exit("ERROR: The following error occured during SVM training: %s" %(str(e)))
-        warnings.resetwarnings() #to reset warnings so they are not always errors
-        
-        best_train_power = max(grid.cv_results_['mean_test_score'])
-        best_train_std = max(grid.cv_results_['std_test_score'])
-        
+
+        grid, best_train_power, best_train_std = _fit_round(
+            grid, SVM_train_features_iter, SVM_train_labels_iter, folds, train_alpha, p, mult,
+            model_type, search_iter, seed, n_jobs)
 
         #the new direction
         new_scores = grid.decision_function(SVM_train_features)
@@ -677,11 +715,16 @@ def do_svm(df_all, train_all, df_orig, folds=3, total_iter=5, p=0.5, alpha=0.01,
         logging.info("Observed power: %s." % (power_final))
         sys.stderr.write("Observed power: %s.\n" % (power_final))
 
-        logging.info("Mean cross-validation power: %s." % (best_train_power))
-        sys.stderr.write("Mean cross-validation power: %s.\n" % (best_train_power))
+        if best_train_power is None:
+            #hyperparameters were carried over from the first iteration rather than re-searched
+            logging.info("Hyperparameters frozen from iteration 0.")
+            sys.stderr.write("Hyperparameters frozen from iteration 0.\n")
+        else:
+            logging.info("Mean cross-validation power: %s." % (best_train_power))
+            sys.stderr.write("Mean cross-validation power: %s.\n" % (best_train_power))
 
-        logging.info("Std cross-validation power: %s." % (best_train_std))
-        sys.stderr.write("Std cross-validation power: %s.\n" % (best_train_std))
+            logging.info("Std cross-validation power: %s." % (best_train_std))
+            sys.stderr.write("Std cross-validation power: %s.\n" % (best_train_std))
 
     #using the last new_idx to report the discoveries
     df_orig['SVM_score'] = new_scores
