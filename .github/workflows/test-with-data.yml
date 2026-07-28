@@ -28,4 +28,7 @@ jobs:
       - run: python3 -m percolator_RESET --seed 0 --reverse T --overwrite T  ./data/test4/comet_open_top50.comet.pin
       - run: python3 -m percolator_RESET --model xgboost --search_iter 3 --overwrite T --get_psms T --get_all_psms T --initial_dir TailorScore --seed 1 ./data/test1/narrow_50.make-pin.pin ./data/test1/tide-index.peptides.txt
       - run: python3 -m percolator_RESET --model xgboost --search_iter 3 --seed 0 --score TailorScore --initial_dir TailorScore --FDR_threshold 0.3 --overwrite T ./data/test2/narrow_50_sep.tide-search.target.pin,./data/test2/narrow_51_sep.tide-search.target.pin,./data/test2/narrow_50_sep.tide-search.decoy.pin,./data/test2/narrow_51_sep.tide-search.decoy.pin ./data/test2/tide-index-0.peptides.txt,./data/test2/tide-index-1.peptides.txt
+      - run: python3 -m percolator_RESET --model rbfsvm --search_iter 3 --overwrite T --initial_dir TailorScore --seed 1 ./data/test1/narrow_50.make-pin.pin ./data/test1/tide-index.peptides.txt
+      - run: python3 -m percolator_RESET --model extratrees --search_iter 3 --overwrite T --initial_dir TailorScore --seed 1 ./data/test1/narrow_50.make-pin.pin ./data/test1/tide-index.peptides.txt
+      - run: python3 -m percolator_RESET --model mlp --search_iter 3 --overwrite T --initial_dir TailorScore --seed 1 ./data/test1/narrow_50.make-pin.pin ./data/test1/tide-index.peptides.txt
       - run: python3 -m pytest ./percolator_RESET/tests/

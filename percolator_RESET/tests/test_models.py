@@ -130,7 +130,7 @@ def test_describe_model_xgboost():
     X, y = _synthetic()
     grid = pf.train_cv(y, X, folds=3, alpha=0.05, model_type=models.XGBOOST,
                        search_iter=2, seed=0)
-    header, summary = models.describe_model(grid, pd.Index(FEATURES))
+    header, summary = models.describe_model(grid, pd.Index(FEATURES), models.XGBOOST)
     assert 'XGBoost' in header
     assert sorted(summary.index.tolist()) == sorted(FEATURES)
     #importances are reported strongest first
@@ -162,3 +162,92 @@ def test_fit_round_retunes_svm_every_iteration():
     #the SVM always re-searches, so cross-validation statistics are always reported
     assert power is not None and again_power is not None
     assert hasattr(again, 'cv_results_')
+
+
+# ---- rbfsvm ----------------------------------------------------------------------------
+
+
+def test_train_cv_rbfsvm_synthetic():
+    X, y = _synthetic()
+    grid = pf.train_cv(y, X, folds=3, alpha=0.05, model_type=models.RBFSVM,
+                       search_iter=4, seed=0)
+    assert max(grid.cv_results_['mean_test_score']) > 0
+    scores = grid.decision_function(X)
+    #a Pipeline exposes a single continuous decision_function (tie-free, unlike a forest)
+    assert scores.shape == (len(X),)
+    assert scores[y == 1].mean() > scores[y == -1].mean()
+
+    header, summary = models.describe_model(grid, pd.Index(FEATURES), models.RBFSVM)
+    assert 'Nystroem' in header
+    assert 'gamma' in summary.index
+
+
+def test_fit_round_freezes_rbfsvm():
+    X, y = _synthetic()
+    tuned, power, _ = pf._fit_round(None, X, y, 3, 0.05, 0.5, 1, models.RBFSVM, 4, 0, -1)
+    assert power is not None
+    frozen, frozen_power, _ = pf._fit_round(tuned, X, y, 3, 0.05, 0.5, 1, models.RBFSVM, 4, 0, -1)
+    assert frozen_power is None
+    assert not hasattr(frozen, 'cv_results_')
+
+
+# ---- extratrees ------------------------------------------------------------------------
+
+
+def test_extratrees_adapter_labels_and_margin():
+    X, y = _synthetic()
+    #ExtraTrees accepts -1/+1 natively; only decision_function needs supplying
+    model = models.ExtraTreesMargin(n_estimators=25, min_samples_leaf=5, random_state=0).fit(X, y)
+    margin = model.decision_function(X)
+    #decision_function is P(+1), so it separates the classes and lies in [0, 1]
+    assert margin.shape == (len(X),)
+    assert margin.min() >= 0.0 and margin.max() <= 1.0
+    assert margin[y == 1].mean() > margin[y == -1].mean()
+    #column order must not matter, and clone must preserve the subclass type
+    assert np.array_equal(model.decision_function(X), model.decision_function(X[FEATURES[::-1]]))
+    assert type(clone(model)) is models.ExtraTreesMargin
+
+
+def test_train_cv_extratrees_synthetic():
+    X, y = _synthetic()
+    grid = pf.train_cv(y, X, folds=3, alpha=0.05, model_type=models.EXTRATREES,
+                       search_iter=3, seed=0)
+    assert max(grid.cv_results_['mean_test_score']) > 0
+    header, summary = models.describe_model(grid, pd.Index(FEATURES), models.EXTRATREES)
+    assert 'extra-trees' in header
+    assert sorted(summary.index.tolist()) == sorted(FEATURES)
+
+
+def test_fit_round_freezes_extratrees():
+    X, y = _synthetic()
+    tuned, power, _ = pf._fit_round(None, X, y, 3, 0.05, 0.5, 1, models.EXTRATREES, 3, 0, -1)
+    assert power is not None
+    frozen, frozen_power, _ = pf._fit_round(tuned, X, y, 3, 0.05, 0.5, 1, models.EXTRATREES, 3, 0, -1)
+    #extratrees searches once then freezes, like xgboost
+    assert frozen_power is None
+    assert not hasattr(frozen, 'cv_results_')
+
+
+# ---- mlp -------------------------------------------------------------------------------
+
+
+def test_mlp_adapter_labels_and_margin():
+    X, y = _synthetic()
+    model = models.MLPMarginClassifier(hidden_layer_sizes=(16,), max_iter=200,
+                                       random_state=0).fit(X, y)
+    margin = model.decision_function(X)
+    assert margin.shape == (len(X),)
+    assert margin.min() >= 0.0 and margin.max() <= 1.0
+    assert margin[y == 1].mean() > margin[y == -1].mean()
+    assert np.array_equal(model.decision_function(X), model.decision_function(X[FEATURES[::-1]]))
+    assert type(clone(model)) is models.MLPMarginClassifier
+
+
+def test_train_cv_mlp_synthetic():
+    X, y = _synthetic()
+    grid = pf.train_cv(y, X, folds=3, alpha=0.05, model_type=models.MLP,
+                       search_iter=3, seed=0)
+    assert max(grid.cv_results_['mean_test_score']) > 0
+    header, summary = models.describe_model(grid, pd.Index(FEATURES), models.MLP)
+    assert 'MLP' in header
+    assert 'alpha' in summary.index

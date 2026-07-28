@@ -579,7 +579,7 @@ def _fit_round(previous_model, features_iter, labels_iter, folds, train_alpha, p
 
     '''
 
-    frozen = (model_type == models.XGBOOST) and (previous_model is not None)
+    frozen = (model_type in models.SEARCH_ONCE) and (previous_model is not None)
 
     if frozen:
         #refit the previously selected hyperparameters on this round's training set

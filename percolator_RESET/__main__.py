@@ -90,9 +90,9 @@ USAGE = """USAGE: python3 -m percolator_RESET [options] <search files> <target-d
     --score <str> A comma-separated list of calibrated scores that need averaging for the two-decoy database version of RESET (the same target PSM may have different scores depending on the decoy database used). Default = ''.
     --dynamic_competition <T/F> A boolean determining whether dynamic competition is first required. If not, it is assumed that the competition has been completed externally. If False, only a single search file in pin format is required. Default = T.
     --mult <int> The number of decoy databases used (this is usually inferred from the number of search files given but can be overidden if a single search file is provided but mult = 2 is required). Default = None.
-    --model <svm/xgboost> The classifier used for rescoring. 'svm' trains a linear SVM, selecting class weights by cross-validation. 'xgboost' trains a gradient-boosted tree ensemble, selecting hyperparameters by randomized search on the first iteration and holding them fixed thereafter. Requires the xgboost package: pip install 'Percolator RESET[xgboost]'. Default = 'svm'.
-    --search_iter <int> The number of hyperparameter candidates sampled by the randomized search. Only used when --model xgboost. Default = 20.
-    --n_jobs <int> The number of threads used by the xgboost booster. Only used when --model xgboost. Default = -1 (all cores).
+    --model <svm/xgboost/rbfsvm/extratrees/mlp> The classifier used for rescoring. 'svm' (default) trains a linear SVM, selecting class weights by cross-validation. The others are non-linear alternatives, useful when the features carry structure a linear model cannot exploit: 'xgboost' is a gradient-boosted tree ensemble (requires the xgboost package: pip install 'Percolator RESET[xgboost]'); 'rbfsvm' is an RBF-kernel SVM via a Nystroem feature map; 'extratrees' is a bagged extremely-randomized-tree ensemble; 'mlp' is a small multi-layer perceptron with early stopping. The non-linear models select hyperparameters by randomized search on the first iteration and hold them fixed thereafter. Default = 'svm'.
+    --search_iter <int> The number of hyperparameter candidates sampled by the randomized search. Used by the non-linear models (xgboost/rbfsvm/extratrees/mlp). Default = 20.
+    --n_jobs <int> The number of parallel jobs used to fit the xgboost and extratrees models. Default = -1 (all cores).
 """
 
 
