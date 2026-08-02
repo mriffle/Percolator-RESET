@@ -349,6 +349,83 @@ def unwrap_estimator(model):
 #########################################################################################################
 
 
+def describe_hyperparameters(model, model_type=None):
+    '''
+
+    Parameters
+    ----------
+    model : A fitted search object or a fitted estimator.
+    model_type : String, optional
+        One of MODEL_TYPES.
+
+    Returns
+    -------
+    A (header, pandas Series) pair giving the hyperparameters the randomized search
+    selected, or None when there is nothing to report.
+
+    The non-linear models tune on the first training iteration and then freeze, so the
+    chosen values are not otherwise recoverable from the run: describe_model reports
+    feature importances, which say which features mattered but not how the model was
+    configured. That matters most for the memorization guard rails -- bounded max_depth,
+    floored min_samples_leaf, capped gamma -- since a search sitting against a bound is
+    the signal that the space is mis-specified, and it is invisible without this.
+
+    Deliberately returns None for SVM. That is the published linear path, and leaving its
+    log output untouched keeps it byte-comparable with published runs.
+
+    '''
+
+    if model_type == SVM:
+        return None
+
+    #best_params_ is only present while the search object is alive. The non-linear
+    #models tune on the first training iteration and then hand back a bare frozen
+    #estimator, so by the time the run finishes there is usually no search object
+    #left -- read the values back off the fitted estimator in that case.
+    params = getattr(model, 'best_params_', None)
+
+    if not params:
+        estimator = unwrap_estimator(model)
+        if estimator is None:
+            return None
+        searched = _searched_param_names(model_type)
+        if not searched:
+            return None
+        try:
+            fitted = estimator.get_params(deep=True)
+        except (AttributeError, TypeError):
+            return None
+        params = {k: fitted[k] for k in searched if k in fitted}
+
+    if not params:
+        return None
+
+    summary = pd.Series({str(k): str(v) for k, v in sorted(params.items())})
+    return ('Hyperparameters selected by randomized search:', summary)
+
+
+def _searched_param_names(model_type):
+    '''
+
+    The parameter names build_search actually searches over, for a given model type.
+    Used to pick the tuned values back out of a fitted estimator's full get_params(),
+    which otherwise buries them among dozens of untouched defaults.
+
+    '''
+
+    if model_type == XGBOOST:
+        return sorted(XGB_PARAM_SPACE)
+    if model_type == EXTRATREES:
+        return sorted(EXTRATREES_PARAM_SPACE)
+    if model_type == MLP:
+        return sorted(MLP_PARAM_SPACE)
+    if model_type == RBFSVM:
+        #build_search adds svc__class_weight to a copy of RBF_PARAM_SPACE
+        return sorted(list(RBF_PARAM_SPACE) + ['svc__class_weight'])
+    return []
+#########################################################################################################
+
+
 def describe_model(model, columns_trained, model_type=None):
     '''
 

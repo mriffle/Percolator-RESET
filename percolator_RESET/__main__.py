@@ -409,6 +409,17 @@ def main():
     sys.stderr.write(header + " \n")
     logging.info(summary.to_string())
     sys.stderr.write(summary.to_string() + "\n")
+
+    #the tuned hyperparameters are frozen after the first iteration and are not
+    #otherwise recoverable from a finished run. Returns None for the linear SVM, so
+    #its log output is unchanged.
+    chosen = models.describe_hyperparameters(model, model_type)
+    if chosen is not None:
+        chosen_header, chosen_summary = chosen
+        logging.info(chosen_header)
+        sys.stderr.write(chosen_header + " \n")
+        logging.info(chosen_summary.to_string())
+        sys.stderr.write(chosen_summary.to_string() + "\n")
     logging.info('Features that are constant are dropped.')
     sys.stderr.write('Features that are constant are dropped. \n')
     
