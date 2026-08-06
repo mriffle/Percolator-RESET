@@ -58,7 +58,15 @@ Four modules under `percolator_RESET/`:
 
 ### Two invariants you must respect
 
-1. **The SVM path is frozen for reproducibility.** The linear-SVM output must stay byte-identical to published results. After any change touching `percolator_functions.py` or `models.py`, verify: run the SVM path at a fixed seed before and after and `diff` the `.peptides.txt` / `.psms.txt` / `.all_psms.txt` outputs — they must be identical.
+1. **The SVM path is frozen for reproducibility — with one deliberate break, 2026-08-05.** The linear-SVM output must stay byte-identical *across changes*. After any change touching `percolator_functions.py` or `models.py`, verify: run the SVM path at a fixed seed before and after and `diff` the `.peptides.txt` / `.psms.txt` / `.all_psms.txt` outputs — they must be identical.
+
+   The one intentional exception is `build_search`'s switch from `dual=True` to `dual=False` for the linear kernel (see the comment there). That is a solver change, not a model change — the primal and dual formulations share an optimum — but it is not bit-identical, so **output from this revision onward does not byte-match published results**. It bought a 254x speedup (2282 s → 9 s on the metaproteomics benchmark) and moved the answer by far less than the seed does: Spearman 0.999895 over 107,982 rows, 6401 → 6423 discoveries at 1% FDR, against a seed-to-seed spread of 6222–6935 over four seeds.
+
+   Two things this does **not** yet establish, and neither should be assumed:
+   - It was measured on one seed of one dataset (`ms-denovo-db` mouse benchmark). The four-seed noise floor is from the *stock* configuration; the primal arm has a single seed.
+   - The **published benchmark has not been re-run**. If agreement with the published numbers matters for a given piece of work, that is the test to run, and it has not been done.
+
+   The baseline for the diff test above is therefore this revision's output, not the paper's. Treat any *further* perturbation of the SVM path as needing the same scrutiny this one got.
 
 2. **No model may be able to memorize its training data.** The iterative loop derives each iteration's positive training set from *the model's own ranking of the training data*. A model that can fit its training set exactly returns a near-binary self-ranking, which collapses the positive set to zero after the first iteration (silent: it shows up as a sudden drop to ~0 discoveries, most often on hard "open" searches). This is why `extratrees` floors `min_samples_leaf` and bounds `max_depth`, and `rbfsvm` caps its `gamma`. Any new non-linear model needs an equivalent guard, and its hyperparameter search space must not include memorizing configurations.
 

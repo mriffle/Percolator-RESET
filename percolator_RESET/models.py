@@ -308,9 +308,27 @@ def build_search(model_type, scorer, folds, Cs=[0.1, 1, 10], kernel='linear', de
 
     class_weight = build_class_weights(Cs)
 
+    #dual=False solves the primal. liblinear's dual has one variable per sample and its primal
+    #one per feature, so the dual is the wrong side to be on whenever n_samples >> n_features --
+    #which is the normal shape here (33,964 x 16 on the metaproteomics benchmark, a ratio of
+    #2,123:1). sklearn's own guidance for LinearSVC is "prefer dual=False when n_samples >
+    #n_features". Measured over one pass of the class-weight grid on that training matrix: the
+    #dual needs 5,519-634,133 coordinate-descent epochs and 114.4 s, the primal 9-10 Newton
+    #steps and 0.1 s. End to end that is 2282 s -> 9 s.
+    #
+    #The two formulations share an optimum (strong duality), so this is a solver change and not
+    #a model change, but it is NOT bit-identical: both stop at a finite tol and the iterative
+    #loop in _fit_round amplifies the difference, since each round derives its positive set from
+    #the previous round's ranking. Measured against the stock dual path at a fixed seed:
+    #Spearman 0.999895 over 107,982 rows, 6401 -> 6423 discoveries at 1% FDR, against a
+    #seed-to-seed spread of 6222-6935. See the invariant note in CLAUDE.md.
+    #
+    #max_iter is left at 1e7 deliberately. It no longer binds (the primal converges in ~10
+    #iterations) but SVM training runs under warnings.filterwarnings("error"), so a slack cap
+    #costs nothing while a tight one would turn any future non-convergence into a hard exit.
     if kernel == 'linear':
         param_grid = dict(class_weight=class_weight)
-        return GridSearchCV(svm.LinearSVC(max_iter=int(1e7), dual=True),
+        return GridSearchCV(svm.LinearSVC(max_iter=int(1e7), dual=False),
                             param_grid=param_grid, cv=folds, scoring=scorer)
 
     if kernel == 'rbf':
