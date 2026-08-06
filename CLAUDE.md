@@ -62,9 +62,11 @@ Four modules under `percolator_RESET/`:
 
    The one intentional exception is `build_search`'s switch from `dual=True` to `dual=False` for the linear kernel (see the comment there). That is a solver change, not a model change — the primal and dual formulations share an optimum — but it is not bit-identical, so **output from this revision onward does not byte-match published results**. It bought a 254x speedup (2282 s → 9 s on the metaproteomics benchmark) and moved the answer by far less than the seed does: Spearman 0.999895 over 107,982 rows, 6401 → 6423 discoveries at 1% FDR, against a seed-to-seed spread of 6222–6935 over four seeds.
 
-   Two things this does **not** yet establish, and neither should be assumed:
-   - It was measured on one seed of one dataset (`ms-denovo-db` mouse benchmark). The four-seed noise floor is from the *stock* configuration; the primal arm has a single seed.
-   - The **published benchmark has not been re-run**. If agreement with the published numbers matters for a given piece of work, that is the test to run, and it has not been done.
+   Re-run across the full benchmark on 2026-08-05 — four seeds on the clean benchmark and four seeds on each of three entrapment draws, 16 runs — it holds up on both axes:
+   - **Discoveries.** Mean over four seeds 6510 → 6531 (+21). Per-seed deltas −57 to +124, inside a seed-to-seed spread of 713 (stock) / 894 (primal). Lineage quality is flat to marginally better (LES_matched +0.000 to +0.006).
+   - **FDP.** Pooled over all 12 entrapment runs the combined bound moves 1.067% → 1.057% (−0.011 pp) against a 1% claim; per-run deltas span −0.086 to +0.084 pp and accepted-entrapment counts move by at most 3.
+
+   One thing this still does **not** establish, and it should not be assumed: the **published benchmark has not been re-run**. If agreement with the published numbers matters for a given piece of work, that is the test to run, and it has not been done.
 
    The baseline for the diff test above is therefore this revision's output, not the paper's. Treat any *further* perturbation of the SVM path as needing the same scrutiny this one got.
 
